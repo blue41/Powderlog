@@ -1,0 +1,380 @@
+[
+ {
+  "id": "cypress",
+  "name": "Cypress Mountain",
+  "region": "British Columbia",
+  "country": "CA",
+  "lat": 49.396,
+  "lon": -123.204,
+  "radius": 3500
+ },
+ {
+  "id": "whistler",
+  "name": "Whistler Blackcomb",
+  "region": "British Columbia",
+  "country": "CA",
+  "lat": 50.07,
+  "lon": -122.95,
+  "radius": 9000
+ },
+ {
+  "id": "grouse",
+  "name": "Grouse Mountain",
+  "region": "British Columbia",
+  "country": "CA",
+  "lat": 49.38,
+  "lon": -123.082,
+  "radius": 3000
+ },
+ {
+  "id": "seymour",
+  "name": "Mount Seymour",
+  "region": "British Columbia",
+  "country": "CA",
+  "lat": 49.367,
+  "lon": -122.948,
+  "radius": 3000
+ },
+ {
+  "id": "sunpeaks",
+  "name": "Sun Peaks",
+  "region": "British Columbia",
+  "country": "CA",
+  "lat": 50.884,
+  "lon": -119.885,
+  "radius": 6000
+ },
+ {
+  "id": "bigwhite",
+  "name": "Big White",
+  "region": "British Columbia",
+  "country": "CA",
+  "lat": 49.721,
+  "lon": -118.931,
+  "radius": 5000
+ },
+ {
+  "id": "revelstoke",
+  "name": "Revelstoke",
+  "region": "British Columbia",
+  "country": "CA",
+  "lat": 50.958,
+  "lon": -118.164,
+  "radius": 6000
+ },
+ {
+  "id": "lakelouise",
+  "name": "Lake Louise",
+  "region": "Alberta",
+  "country": "CA",
+  "lat": 51.442,
+  "lon": -116.162,
+  "radius": 6000
+ },
+ {
+  "id": "sunshine",
+  "name": "Banff Sunshine",
+  "region": "Alberta",
+  "country": "CA",
+  "lat": 51.115,
+  "lon": -115.763,
+  "radius": 5000
+ },
+ {
+  "id": "tremblant",
+  "name": "Mont Tremblant",
+  "region": "Quebec",
+  "country": "CA",
+  "lat": 46.21,
+  "lon": -74.585,
+  "radius": 5000
+ },
+ {
+  "id": "bluemountain",
+  "name": "Blue Mountain",
+  "region": "Ontario",
+  "country": "CA",
+  "lat": 44.501,
+  "lon": -80.316,
+  "radius": 3500
+ },
+ {
+  "id": "vail",
+  "name": "Vail",
+  "region": "Colorado",
+  "country": "US",
+  "lat": 39.606,
+  "lon": -106.355,
+  "radius": 8000
+ },
+ {
+  "id": "breckenridge",
+  "name": "Breckenridge",
+  "region": "Colorado",
+  "country": "US",
+  "lat": 39.48,
+  "lon": -106.067,
+  "radius": 7000
+ },
+ {
+  "id": "snowmass",
+  "name": "Aspen Snowmass",
+  "region": "Colorado",
+  "country": "US",
+  "lat": 39.209,
+  "lon": -106.95,
+  "radius": 7000
+ },
+ {
+  "id": "telluride",
+  "name": "Telluride",
+  "region": "Colorado",
+  "country": "US",
+  "lat": 37.937,
+  "lon": -107.812,
+  "radius": 6000
+ },
+ {
+  "id": "steamboat",
+  "name": "Steamboat",
+  "region": "Colorado",
+  "country": "US",
+  "lat": 40.457,
+  "lon": -106.804,
+  "radius": 6000
+ },
+ {
+  "id": "parkcity",
+  "name": "Park City",
+  "region": "Utah",
+  "country": "US",
+  "lat": 40.651,
+  "lon": -111.508,
+  "radius": 8000
+ },
+ {
+  "id": "alta",
+  "name": "Alta & Snowbird",
+  "region": "Utah",
+  "country": "US",
+  "lat": 40.585,
+  "lon": -111.648,
+  "radius": 4500
+ },
+ {
+  "id": "jackson",
+  "name": "Jackson Hole",
+  "region": "Wyoming",
+  "country": "US",
+  "lat": 43.588,
+  "lon": -110.828,
+  "radius": 6000
+ },
+ {
+  "id": "bigsky",
+  "name": "Big Sky",
+  "region": "Montana",
+  "country": "US",
+  "lat": 45.284,
+  "lon": -111.401,
+  "radius": 8000
+ },
+ {
+  "id": "mammoth",
+  "name": "Mammoth Mountain",
+  "region": "California",
+  "country": "US",
+  "lat": 37.631,
+  "lon": -119.032,
+  "radius": 6000
+ },
+ {
+  "id": "palisades",
+  "name": "Palisades Tahoe",
+  "region": "California",
+  "country": "US",
+  "lat": 39.197,
+  "lon": -120.235,
+  "radius": 6000
+ },
+ {
+  "id": "heavenly",
+  "name": "Heavenly",
+  "region": "California",
+  "country": "US",
+  "lat": 38.935,
+  "lon": -119.94,
+  "radius": 6000
+ },
+ {
+  "id": "bachelor",
+  "name": "Mt. Bachelor",
+  "region": "Oregon",
+  "country": "US",
+  "lat": 43.979,
+  "lon": -121.688,
+  "radius": 5000
+ },
+ {
+  "id": "killington",
+  "name": "Killington",
+  "region": "Vermont",
+  "country": "US",
+  "lat": 43.626,
+  "lon": -72.797,
+  "radius": 6000
+ },
+ {
+  "id": "stowe",
+  "name": "Stowe",
+  "region": "Vermont",
+  "country": "US",
+  "lat": 44.53,
+  "lon": -72.781,
+  "radius": 5000
+ },
+ {
+  "id": "chamonix",
+  "name": "Chamonix",
+  "region": "Haute-Savoie",
+  "country": "FR",
+  "lat": 45.924,
+  "lon": 6.869,
+  "radius": 9000
+ },
+ {
+  "id": "valdisere",
+  "name": "Val d'Isère",
+  "region": "Savoie",
+  "country": "FR",
+  "lat": 45.448,
+  "lon": 6.98,
+  "radius": 8000
+ },
+ {
+  "id": "valthorens",
+  "name": "Val Thorens",
+  "region": "Savoie",
+  "country": "FR",
+  "lat": 45.298,
+  "lon": 6.58,
+  "radius": 6000
+ },
+ {
+  "id": "courchevel",
+  "name": "Courchevel",
+  "region": "Savoie",
+  "country": "FR",
+  "lat": 45.415,
+  "lon": 6.634,
+  "radius": 6000
+ },
+ {
+  "id": "zermatt",
+  "name": "Zermatt",
+  "region": "Valais",
+  "country": "CH",
+  "lat": 45.99,
+  "lon": 7.74,
+  "radius": 9000
+ },
+ {
+  "id": "verbier",
+  "name": "Verbier",
+  "region": "Valais",
+  "country": "CH",
+  "lat": 46.096,
+  "lon": 7.228,
+  "radius": 7000
+ },
+ {
+  "id": "stanton",
+  "name": "St. Anton",
+  "region": "Tyrol",
+  "country": "AT",
+  "lat": 47.129,
+  "lon": 10.268,
+  "radius": 8000
+ },
+ {
+  "id": "kitzbuhel",
+  "name": "Kitzbühel",
+  "region": "Tyrol",
+  "country": "AT",
+  "lat": 47.446,
+  "lon": 12.392,
+  "radius": 8000
+ },
+ {
+  "id": "solden",
+  "name": "Sölden",
+  "region": "Tyrol",
+  "country": "AT",
+  "lat": 46.966,
+  "lon": 11.007,
+  "radius": 8000
+ },
+ {
+  "id": "cortina",
+  "name": "Cortina d'Ampezzo",
+  "region": "Veneto",
+  "country": "IT",
+  "lat": 46.54,
+  "lon": 12.136,
+  "radius": 8000
+ },
+ {
+  "id": "are",
+  "name": "Åre",
+  "region": "Jämtland",
+  "country": "SE",
+  "lat": 63.399,
+  "lon": 13.081,
+  "radius": 6000
+ },
+ {
+  "id": "niseko",
+  "name": "Niseko United",
+  "region": "Hokkaido",
+  "country": "JP",
+  "lat": 42.87,
+  "lon": 140.675,
+  "radius": 5000
+ },
+ {
+  "id": "hakuba",
+  "name": "Hakuba Happo-One",
+  "region": "Nagano",
+  "country": "JP",
+  "lat": 36.702,
+  "lon": 137.832,
+  "radius": 4000
+ },
+ {
+  "id": "cardrona",
+  "name": "Cardrona",
+  "region": "Otago",
+  "country": "NZ",
+  "lat": -44.874,
+  "lon": 168.948,
+  "radius": 4000
+ },
+ {
+  "id": "perisher",
+  "name": "Perisher",
+  "region": "New South Wales",
+  "country": "AU",
+  "lat": -36.405,
+  "lon": 148.411,
+  "radius": 5000
+ },
+ {
+  "id": "vallenevado",
+  "name": "Valle Nevado",
+  "region": "Santiago",
+  "country": "CL",
+  "lat": -33.355,
+  "lon": -70.249,
+  "radius": 5000
+ }
+]
