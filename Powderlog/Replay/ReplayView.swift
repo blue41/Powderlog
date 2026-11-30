@@ -58,6 +58,10 @@ struct ReplayView: View {
     @State private var tick = 0
     @State private var cumulative: [[Double]] = []
     @State private var full: [[CLLocationCoordinate2D]] = []
+    /// The playback panel reduced to one row, so it leaves the view clear. It starts that way in 3D.
+    @State private var compact = false
+    /// Tapping the map hides every control, like a video player; tapping again brings them back.
+    @State private var controlsHidden = false
 
     private let clock = Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()
     private var duration: TimeInterval { request.tracks.map(\.duration).max() ?? 0 }
@@ -72,8 +76,7 @@ struct ReplayView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            Map(position: $camera) {
+        Map(position: $camera) {
                 ForEach(Array(request.tracks.enumerated()), id: \.offset) { n, track in
                     if n < full.count {
                         MapPolyline(coordinates: full[n]).stroke(track.color.opacity(0.28), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
@@ -86,16 +89,13 @@ struct ReplayView: View {
                         }
                     }
                 }
-            }
-            .mapStyle(threeD ? .hybrid(elevation: .realistic) : .standard(elevation: .realistic, emphasis: .muted))
-            .ignoresSafeArea()
-
-            VStack(spacing: 0) {
-                topBar
-                Spacer()
-                hud
-            }
         }
+        .mapStyle(threeD ? .hybrid(elevation: .realistic) : .standard(elevation: .realistic, emphasis: .muted))
+        .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { controlsHidden.toggle() } }
+        // As insets, not an overlay: the map still fills the screen, but it keeps the rider centred in the part
+        // the controls leave free instead of underneath them.
+        .safeAreaInset(edge: .top, spacing: 0) { if !controlsHidden { topBar.transition(.move(edge: .top).combined(with: .opacity)) } }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if !controlsHidden { hud.transition(.move(edge: .bottom).combined(with: .opacity)) } }
         .onAppear(perform: prepare)
         .onReceive(clock) { _ in advance() }
         .statusBarHidden()
@@ -109,39 +109,78 @@ struct ReplayView: View {
             Text(request.title).font(.subheadline.weight(.semibold)).lineLimit(1).padding(.horizontal, 12).padding(.vertical, 8).background(.regularMaterial, in: Capsule())
             Spacer()
             Button {
-                if threeD { threeD = false; fit() } else { model.gate(.replay3D) { threeD = true } }
+                if threeD { threeD = false; compact = false; fit() } else { model.gate(.replay3D) { threeD = true; compact = true; follow(force: true) } }
             } label: { Text(threeD ? "2D" : "3D").font(.subheadline.weight(.bold)).frame(width: 42, height: 42).background(.regularMaterial, in: Circle()) }
         }
         .foregroundStyle(.primary)
         .padding(.horizontal, 14).padding(.top, 8)
     }
 
+    private var playButton: some View {
+        Button {
+            if time >= duration { time = 0 }
+            playing.toggle()
+        } label: {
+            Image(systemName: playing ? "pause.fill" : "play.fill").font(compact ? .headline : .title2).frame(width: compact ? 38 : 52, height: compact ? 38 : 52)
+                .background(Theme.glow, in: Circle()).foregroundStyle(.white)
+        }
+        .accessibilityLabel(playing ? "Pause" : "Play")
+    }
+
+    private var scrubber: some View {
+        Slider(value: Binding(get: { time }, set: { time = $0; tick = 0; follow(force: true) }), in: 0...max(1, duration)).tint(Theme.accent)
+    }
+
+    private var rateMenu: some View {
+        Menu {
+            ForEach([1.0, 4, 10, 30, 60, 120], id: \.self) { r in Button("\(Int(r))×") { rate = r } }
+            if !request.segments.isEmpty { Toggle("Hurry through lifts", isOn: $skipLifts) }
+        } label: { Text("\(Int(rate))×").font(.subheadline.weight(.bold)).monospacedDigit().frame(minWidth: 40) }
+    }
+
+    private var sizeButton: some View {
+        Button { withAnimation(.easeInOut(duration: 0.2)) { compact.toggle() } } label: {
+            Image(systemName: compact ? "chevron.up" : "chevron.down").font(.subheadline.weight(.bold)).frame(width: 34, height: 34)
+        }
+        .accessibilityLabel(compact ? "Show stats" : "Hide stats").accessibilityIdentifier("replayPanelSize")
+    }
+
+    /// Playback controls. Compact is one row: play, scrubber, speed. Full adds the stats above it.
+    @ViewBuilder
     private var hud: some View {
-        VStack(spacing: 10) {
-            if isRace { raceStrip } else { soloStrip }
-            Slider(value: Binding(get: { time }, set: { time = $0; tick = 0; follow(force: true) }), in: 0...max(1, duration))
-                .tint(Theme.accent)
-            HStack {
-                Text(Units.clock(time)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                Spacer()
-                Button { time = 0; playing = true } label: { Image(systemName: "backward.end.fill") }
-                Button {
-                    if time >= duration { time = 0 }
-                    playing.toggle()
-                } label: { Image(systemName: playing ? "pause.fill" : "play.fill").font(.title2).frame(width: 52, height: 52).background(Theme.glow, in: Circle()).foregroundStyle(.white) }
-                    .accessibilityLabel(playing ? "Pause" : "Play")
-                Menu {
-                    ForEach([1.0, 4, 10, 30, 60, 120], id: \.self) { r in Button("\(Int(r))×") { rate = r } }
-                    if !request.segments.isEmpty { Toggle("Hurry through lifts", isOn: $skipLifts) }
-                } label: { Text("\(Int(rate))×").font(.subheadline.weight(.bold)).monospacedDigit().frame(minWidth: 40) }
-                Spacer()
-                Text(Units.clock(duration)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+        if compact {
+            HStack(spacing: 8) {
+                playButton
+                scrubber
+                rateMenu
+                sizeButton
             }
             .foregroundStyle(.primary)
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(.regularMaterial, in: Capsule())
+            .padding(.horizontal, 10).padding(.bottom, 4)
+        } else {
+            VStack(spacing: 10) {
+                HStack(alignment: .top) {
+                    Group { if isRace { raceStrip } else { soloStrip } }
+                    sizeButton
+                }
+                scrubber
+                HStack {
+                    Text(Units.clock(time)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    Spacer()
+                    Button { time = 0; playing = true } label: { Image(systemName: "backward.end.fill") }
+                    playButton
+                    rateMenu
+                    Spacer()
+                    Text(Units.clock(duration)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                }
+                .foregroundStyle(.primary)
+            }
+            .padding(14)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .padding(.horizontal, 10).padding(.bottom, 6)
         }
-        .padding(14)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .padding(.horizontal, 10).padding(.bottom, 6)
     }
 
     private var soloStrip: some View {
@@ -209,6 +248,7 @@ struct ReplayView: View {
 
     private func prepare() {
         threeD = request.threeD
+        compact = request.threeD
         // The 3D camera needs time for terrain to load, so it starts slower than the plan view.
         rate = duration > 1800 ? (request.threeD ? 20 : 60) : duration > 300 ? 10 : 4
         full = request.tracks.map { t in

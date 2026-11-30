@@ -15,7 +15,7 @@ struct RecordView: View {
         @Bindable var model = model
         NavigationStack {
             Group {
-                if engine.state == .idle { idle } else { live }
+                if engine.state == .idle { idle } else if engine.isBlocked { blocked } else { live }
             }
             .background(Theme.page)
             .navigationTitle(engine.state == .idle ? "Powderlog" : "")
@@ -118,10 +118,34 @@ struct RecordView: View {
     private var statusText: String {
         if engine.state == .paused { return "Paused" }
         switch engine.currentKind {
-        case .run: return engine.currentSegment?.name.map { "On \($0)" } ?? "On a run"
-        case .lift: return engine.currentSegment?.name.map { "Riding \($0)" } ?? "On a lift"
-        case .idle: return engine.points.isEmpty ? "Waiting for GPS" : "Standing by"
+        case .run: return engine.currentName.map { "On \($0)" } ?? "On a run"
+        case .lift: return engine.currentName.map { "Riding \($0)" } ?? "On a lift"
+        // Moving, but neither clearly downhill nor on a lift yet.
+        case .idle: return engine.points.isEmpty ? "Waiting for GPS" : engine.currentSpeed >= Segmenter.Config().movingSpeed ? "On the move" : "Standing by"
         }
+    }
+
+    // MARK: Cannot record
+
+    /// Shown instead of the live screen when recording was started but location access is off.
+    private var blocked: some View {
+        VStack(spacing: 16) {
+            Spacer()
+            Image(systemName: "location.slash.fill").font(.system(size: 46)).foregroundStyle(Theme.accent)
+            Text("Location access is off").font(.title2.weight(.bold))
+            Text("Powderlog needs your location to record a day. In Settings, choose Location and allow it while using the app; recording starts as soon as you come back.")
+                .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Button {
+                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            } label: {
+                Label("Open Settings", systemImage: "gearshape.fill").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 13).background(Theme.glow, in: Capsule()).foregroundStyle(.white)
+            }
+            .accessibilityIdentifier("openSettings")
+            Button("Not now") { model.discardRecording() }.font(.headline).padding(.vertical, 6).accessibilityIdentifier("cancelBlockedRecording")
+            Spacer()
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var live: some View {

@@ -37,8 +37,16 @@ final class RecordingEngine {
     private var recoveryURL: URL { Disk.root.appendingPathComponent("in-progress.track") }
 
     var last: TrackPoint? { points.last }
-    var currentKind: SegmentKind { segments.last?.kind ?? .idle }
-    var currentSpeed: Double { max(0, last?.speed ?? 0) }
+    /// What the rider is doing right now. Follows the latest fix, not only the segments, which settle a few seconds late.
+    var currentKind: SegmentKind { Segmenter.liveKind(points, settled: segments.last?.kind ?? .idle) }
+    /// The trail or lift the rider is on, when the segment that names it is still what they are doing.
+    var currentName: String? {
+        guard let seg = segments.last, seg.kind != .idle, seg.kind == currentKind else { return nil }
+        return seg.name
+    }
+    /// Recording was started but cannot begin, e.g. location access was refused. There is nothing to pause or finish.
+    var isBlocked: Bool { state != .idle && problem != nil && points.isEmpty }
+    var currentSpeed: Double { Segmenter.liveSpeed(points) }
     var elapsed: TimeInterval { guard let a = points.first, let b = points.last else { return 0 }; return b.t - a.t }
     var currentSegment: Segment? { segments.last }
     var hasRecovery: Bool { state == .idle && FileManager.default.fileExists(atPath: recoveryURL.path) }
@@ -46,6 +54,7 @@ final class RecordingEngine {
     func start(source: LocationSource, sport: Sport, map: ResortMap?) {
         guard state == .idle else { return }
         points = []; segments = []; stats = DayStats(); trail = []; liveHeart = nil
+        problem = nil
         self.sport = sport
         self.map = map
         self.source = source
@@ -89,7 +98,8 @@ final class RecordingEngine {
     }
 
     private func recompute() {
-        segments = Segmenter().segments(for: points, map: map)
+        // A name already shown for a run or lift stays if a later pass cannot place it.
+        segments = Segmenter.keepingNames(from: segments, in: Segmenter().segments(for: points, map: map))
         stats = Segmenter.dayStats(pts: points, segments: segments, weightKg: weightKg)
     }
 
@@ -99,10 +109,12 @@ final class RecordingEngine {
         source = nil
         state = .idle
         try? FileManager.default.removeItem(at: recoveryURL)
-        defer { points = []; segments = []; trail = []; stats = DayStats(); startedAt = nil }
+        defer { points = []; segments = []; trail = []; stats = DayStats(); startedAt = nil; problem = nil }
         guard points.count > 10 else { return nil }
-        let rec = Segmenter().recording(
+        var rec = Segmenter().recording(
             from: points, sport: sport, resortID: resort?.id, resortName: resort?.name, map: map, source: isSimulated ? "demo" : "recorded", weightKg: weightKg)
+        // The saved day names its runs and lifts as the live screen did.
+        rec.segments = Segmenter.keepingNames(from: segments, in: rec.segments)
         return (rec, points)
     }
 
@@ -110,6 +122,7 @@ final class RecordingEngine {
         source?.stop()
         source = nil
         state = .idle
+        problem = nil
         points = []; segments = []; trail = []; stats = DayStats()
         try? FileManager.default.removeItem(at: recoveryURL)
     }

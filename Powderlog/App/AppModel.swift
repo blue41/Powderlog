@@ -104,7 +104,7 @@ final class AppModel {
         s.runs = engine.stats.runs
         s.lifts = engine.stats.lifts
         s.kind = engine.currentKind
-        s.segmentName = engine.currentKind == .idle ? nil : engine.currentSegment?.name
+        s.segmentName = engine.currentName
         s.hasFix = !engine.points.isEmpty
         s.problem = engine.problem
         return s

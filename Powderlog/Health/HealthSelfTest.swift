@@ -264,9 +264,15 @@
                     try? await store.delete(w)
                 }
             }
-            for type in [HealthService.heartRate, HealthService.energy, HKQuantityType(.bodyMass)] { _ = try? await store.deleteObjects(of: type, predicate: tagged) }
+            for type in [HealthService.heartRate, HealthService.energy, HKQuantityType(.bodyMass)] { await Self.deleteSeeded(type, from: store) }
             model.settings.healthProfile = nil
             await model.refreshHealthProfile()
+        }
+
+        /// Deletes the seeded samples of one type. Not tied to the main actor, so the predicate, which is not
+        /// Sendable, is made and used in one place instead of being passed out of an isolated context.
+        nonisolated private static func deleteSeeded(_ type: HKQuantityType, from store: HKHealthStore) async {
+            _ = try? await store.deleteObjects(of: type, predicate: HKQuery.predicateForObjects(withMetadataKey: HealthService.seedKey))
         }
     }
 

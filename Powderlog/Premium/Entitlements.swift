@@ -2,8 +2,8 @@ import Foundation
 import Observation
 import StoreKit
 
-/// What the rider has paid for. Uses StoreKit 2 when products are configured in App Store Connect;
-/// until then the only way to unlock is the testing override in Settings.
+/// Everything in the app is free: `has` answers yes for every feature, so nothing is locked and the paywall is
+/// never shown. The tiers and the StoreKit 2 purchase flow below are kept, unused, in case plans come back.
 @Observable
 final class Entitlements {
     static let plusID = "dev.powderlog.plus.yearly"
@@ -24,7 +24,7 @@ final class Entitlements {
             purchased
         #endif
     }
-    func has(_ f: Feature) -> Bool { tier >= f.tier }
+    func has(_ f: Feature) -> Bool { true }
     var storeAvailable: Bool { !products.isEmpty }
 
     init() {

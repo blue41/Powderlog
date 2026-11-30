@@ -11,7 +11,6 @@ struct SettingsView: View {
 
     var body: some View {
         @Bindable var settings = model.settings
-        @Bindable var ent = model.entitlements
         NavigationStack {
             Form {
                 Section("You") {
@@ -60,17 +59,6 @@ struct SettingsView: View {
                     Toggle("Demo mode", isOn: $settings.demoMode)
                 } header: { Text("Recording") } footer: {
                     Text("Demo mode plays back a simulated day instead of using GPS, so you can try recording anywhere.")
-                }
-                Section {
-                    LabeledContent("Current plan", value: model.entitlements.tier.label)
-                    Button("See plans") { dismiss(); model.paywall = .replay3D }
-                    #if DEBUG
-                        Picker("Unlock for testing", selection: $ent.testingOverride) { ForEach(Tier.allCases, id: \.self) { Text($0.label).tag($0) } }
-                    #endif
-                } header: { Text("Subscription") } footer: {
-                    #if DEBUG
-                        Text("The testing unlock exists because store products are not set up yet. It is compiled out of release builds.")
-                    #endif
                 }
                 Section {
                     Button("Import from Slopes, Health or files…") { importing = true }

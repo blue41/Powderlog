@@ -356,3 +356,50 @@ struct Segmenter: Sendable {
             source: source, bounds: Geo.bounds(pts.map(\.coord)), outline: Segmenter.outline(pts))
     }
 }
+
+extension Segmenter {
+    /// What the rider is doing at this moment, for a live status line. Segments are worked out over the whole
+    /// track and only settle some seconds after a change, so on their own they can still say "on a run" after the
+    /// rider has stopped, or "idle" once they are moving again. The latest fix decides whether they are moving at
+    /// all; the settled segment says what kind of moving it is; and when that is still idle, a clear drop or climb
+    /// over the last `window` seconds does.
+    static func liveKind(_ pts: [TrackPoint], settled: SegmentKind, config: Config = Config(), window: TimeInterval = 12) -> SegmentKind {
+        guard let last = pts.last else { return .idle }
+        let recent = Array(pts.suffix(40).drop { $0.t < last.t - window })
+        guard liveSpeed(pts) >= config.movingSpeed else { return .idle }
+        if settled != .idle { return settled }
+        guard let first = recent.first, last.t - first.t >= window / 2 else { return .idle }
+        // Twice the usual thresholds: this is a handful of raw fixes, not a smoothed track.
+        let rate = (last.alt - first.alt) / (last.t - first.t)
+        if rate <= -config.descentRate * 2 { return .run }
+        if rate >= config.climbRate * 2 { return .lift }
+        return .idle
+    }
+
+    /// Speed at the latest fix in m/s: the source's own figure, or, when it gave none, worked out from the last two
+    /// positions. The live screen shows this number and `liveKind` judges by it, so the two cannot disagree.
+    static func liveSpeed(_ pts: [TrackPoint]) -> Double { max(0, speeds(Array(pts.suffix(2))).last ?? 0) }
+
+    /// Carries trail and lift names over from an earlier pass on the same track to segments the new pass left
+    /// unnamed. Matching a half-finished run to the map can find its trail and then, a few fixes later, fall just
+    /// short of the votes it needs; a name the rider has already been shown should not disappear when that happens.
+    /// A name the new pass did find always wins.
+    static func keepingNames(from earlier: [Segment], in fresh: [Segment]) -> [Segment] {
+        let named = earlier.filter { $0.kind != .idle && $0.name != nil }
+        guard !named.isEmpty else { return fresh }
+        return fresh.map { seg in
+            guard seg.kind != .idle, seg.name == nil else { return seg }
+            var best: (overlap: TimeInterval, from: Segment)?
+            for old in named where old.kind == seg.kind {
+                let overlap = min(old.endTime, seg.endTime) - max(old.startTime, seg.startTime)
+                let shorter = min(old.endTime - old.startTime, seg.endTime - seg.startTime)
+                if shorter > 0, overlap >= shorter / 2, overlap > (best?.overlap ?? 0) { best = (overlap, old) }
+            }
+            guard let best else { return seg }
+            var seg = seg
+            seg.name = best.from.name
+            seg.difficulty = best.from.difficulty
+            return seg
+        }
+    }
+}

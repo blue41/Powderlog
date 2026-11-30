@@ -166,8 +166,9 @@ struct ResortDetailView: View {
     private func load(refresh: Bool) async {
         patrol = model.resorts.patrolNumbers[resort.id] ?? ""
         loading = true; error = nil
-        // Weather does not depend on the trail map, so fetch it alongside.
-        async let weather = try? WeatherService.forecast(at: resort.coord, elevation: nil)
+        // Weather does not depend on the trail map: it is fetched alongside and shown the moment it arrives,
+        // however long the map takes.
+        async let weather: Void = loadWeather()
         let persist = model.entitlements.has(.offlineMaps) || model.resorts.downloaded.contains(resort.id)
         do {
             let m = try await model.resorts.map(for: resort, refresh: refresh, persist: persist)
@@ -175,13 +176,18 @@ struct ResortDetailView: View {
             if model.entitlements.has(.liveStatus) { statuses = await model.liftStatus.status(for: m.lifts) }
         } catch { self.error = error.localizedDescription }
         loading = false
-        if forecast == nil { forecast = await weather }
         // Elevation arrives second: the map is usable without it, and vertical and pitch fill in when it lands.
         if let m = map, !m.hasElevation, !m.trails.isEmpty {
             addingElevation = true
             if let better = await model.resorts.addElevation(to: resort, persist: persist) { map = better }
             addingElevation = false
         }
+        await weather
+    }
+
+    private func loadWeather() async {
+        guard forecast == nil, let f = try? await WeatherService.forecast(at: resort.coord, elevation: nil) else { return }
+        forecast = f
     }
 
     @ViewBuilder

@@ -17,7 +17,6 @@ Launch arguments, for demos and scripted checks:
 | --- | --- |
 | `-seedSample YES` | Fills the logbook with 13 simulated days across two seasons |
 | `-startTab 0…4` | Opens on Record, Logbook, Resorts, Explore or Friends |
-| `-testingTier 0…2` | Unlocks Free, Plus or Peak without a purchase |
 | `-demoMode NO` | Records from GPS instead of the simulated day |
 | `-importFile <path>` | Imports a file, or a folder of files, at launch |
 | `-openDay <title>` | Opens the first day whose name starts with the text |
@@ -45,7 +44,7 @@ the same sources directly; there is no package dependency to manage in the Xcode
 | `Powderlog/Resorts` | Catalogue, resort pages, weather, conditions, the interactive trail map |
 | `Powderlog/Explore` | Heatmap, terrain overlays, route planner, pins, routes and collections |
 | `Powderlog/Friends` | Leaderboards and friends on the map (placeholder data) |
-| `Powderlog/Premium` | Tiers, feature gating, StoreKit 2 purchase flow, paywall |
+| `Powderlog/Premium` | Unused: every feature is free (`Entitlements.has` is always true). The tiers, StoreKit 2 purchase flow and paywall screen are kept in case plans come back |
 | `Powderlog/Services` | Network services, resort store, HealthKit bridge |
 | `Powderlog/Health` | Apple Health screen, per-day Health card, heart-rate zones, the Debug self-test |
 | `PowderlogWatch` | The Apple Watch app: live stats from the phone, start, pause and finish, and a workout that measures heart rate and energy |
@@ -184,5 +183,4 @@ and real services. Recording and run detection have been exercised with simulate
 tests that add phone-grade GPS error (5–10 m, drifting altitude); they have not yet been taken up a real lift,
 and the simulator supplies no altitude, so a day on snow is the test that still matters. Three things need a server or a data agreement that this project does not have,
 and are clearly labelled as placeholders in the app: friends and their leaderboards, condition reports from other
-riders, and live lift status. Purchases use StoreKit 2 but no products exist in App Store Connect yet, so the
-paywall offers a testing unlock instead.
+riders, and live lift status. Every feature is free; the paywall is never shown.
