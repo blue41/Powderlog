@@ -10,6 +10,20 @@ struct ParsedDay: Sendable {
     var sport: Sport?
     /// How many runs this app's own detection finds on the same track, for comparison with `boundaries`.
     var ownRuns: Int?
+    /// The Slopes backup the day came from, with the figures Slopes stored for it.
+    var slopes: SlopesFile?
+
+    /// A day from one Slopes backup, or from several that were joined into one day.
+    init(slopes file: SlopesFile) {
+        points = file.points
+        boundaries = file.actions
+        title = file.locationName
+        sport = file.sport
+        slopes = file
+        if !file.actions.isEmpty { ownRuns = Segmenter().segments(for: file.points).filter { $0.kind == .run }.count }
+    }
+
+    init(points: [TrackPoint]) { self.points = points }
 }
 
 /// What one file, or one file inside an archive, turned out to hold.
@@ -56,10 +70,7 @@ enum FileImport {
             if Zip.looksLikeZip(data) {
                 let entries = try Zip.entries(data)
                 if SlopesFile.matches(entries) {
-                    let file = try SlopesFile.parse(data)
-                    var day = ParsedDay(points: file.points, boundaries: file.actions, title: file.locationName, sport: file.sport)
-                    if !file.actions.isEmpty { day.ownRuns = Segmenter().segments(for: file.points).filter { $0.kind == .run }.count }
-                    return [ParsedFile(label: name, days: [day])]
+                    return [ParsedFile(label: name, days: [ParsedDay(slopes: try SlopesFile.parse(data))])]
                 }
                 // An ordinary archive: import whatever importable files it holds.
                 guard depth < 2 else { return [ParsedFile(label: name, error: "archives nested this deep are not opened")] }
@@ -98,6 +109,10 @@ extension AppModel {
         var slopesAgree = 0
         /// Days that were already here and took their runs and lifts from a Slopes file.
         var upgraded = 0
+        /// Slopes files that were parts of a day and were joined with the rest of it.
+        var joinedFiles = 0
+        /// Days those files became.
+        var joinedDays = 0
 
         var text: String {
             var parts: [String] = []
@@ -111,6 +126,9 @@ extension AppModel {
             }
             if slopesDays > 0 {
                 lines.append("Runs and lifts were kept as Slopes recorded them on \(slopesDays) day\(slopesDays == 1 ? "" : "s"). Powderlog's own detection counts the same number of runs on \(slopesAgree) of \(slopesDays).")
+            }
+            if joinedDays > 0 {
+                lines.append("\(joinedFiles) Slopes files were parts of \(joinedDays == 1 ? "the same day" : "\(joinedDays) days") and were joined.")
             }
             if upgraded > 0 {
                 lines.append("\(upgraded) day\(upgraded == 1 ? "" : "s") already in your logbook now use\(upgraded == 1 ? "s" : "") Slopes' runs and lifts.")
@@ -140,10 +158,11 @@ extension AppModel {
         guard !day.boundaries.isEmpty, var rec = existing.first(where: { $0.segmentSource == nil }) else { return false }
         let pts = log.points(for: rec.id)
         let map = resorts.resort(rec.resortID).flatMap { resorts.cachedMap($0.id) }
-        let kept = Segmenter().segments(for: pts, boundaries: day.boundaries.map { ($0.kind, $0.start, $0.end) }, map: map)
+        let kept = Segmenter().segments(for: pts, actions: day.boundaries, map: map)
         guard kept.contains(where: { $0.kind == .run }) else { return false }
         rec.segments = kept
         rec.segmentSource = "slopes"
+        rec.recordedTotals = day.slopes?.totals
         restat(&rec, points: pts)
         log.update(rec)
         let id = rec.id
@@ -164,13 +183,27 @@ extension AppModel {
         defer { importProgress = nil }
         let files = await Task.detached { FileImport.expand(urls) }.value
         var added: [UUID] = []
+        var slopes: [SlopesFile] = []
         for (i, url) in files.enumerated() {
             importProgress = (i, files.count)
             let parsed = await Task.detached(priority: .userInitiated) { () -> [ParsedFile] in
                 guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return [ParsedFile(label: url.lastPathComponent, error: "it could not be opened")] }
                 return FileImport.parse(data, name: url.lastPathComponent)
             }.value
-            for file in parsed { added += await store(file, into: &summary) }
+            for file in parsed { added += await store(file, into: &summary, holding: &slopes) }
+        }
+        // Slopes writes one file per stretch of recording, so a day can be spread over several. They are joined
+        // only now, once every file has been read.
+        let held = slopes
+        let joined = await Task.detached(priority: .userInitiated) { () -> (days: [ParsedDay], repeats: Int) in
+            let j = SlopesFile.joined(held)
+            return (j.days.map { ParsedDay(slopes: $0) }, j.repeats)
+        }.value
+        summary.duplicates += joined.repeats
+        for day in joined.days {
+            let pieces = day.slopes?.pieces ?? 1
+            if pieces > 1 { summary.joinedFiles += pieces; summary.joinedDays += 1 }
+            added += await store(day, label: day.title ?? "Slopes", fallbackTitle: nil, into: &summary)
         }
         importProgress = (files.count, max(1, files.count))
         if urls.isEmpty || files.isEmpty { summary.failures.append("No GPX, KML or Slopes files were found there.") }
@@ -178,8 +211,10 @@ extension AppModel {
         return summary
     }
 
+    /// Stores what one file held. Slopes backups for days that are not here yet are set aside in `slopes`
+    /// instead, so that the parts of one day can be joined before the day is stored.
     @MainActor
-    private func store(_ file: ParsedFile, into summary: inout ImportSummary) async -> [UUID] {
+    private func store(_ file: ParsedFile, into summary: inout ImportSummary, holding slopes: inout [SlopesFile]) async -> [UUID] {
         if let error = file.error { summary.failures.append("\(file.label): \(error)"); return [] }
         var added: [UUID] = []
         let baseName = (file.label as NSString).deletingPathExtension
@@ -190,31 +225,8 @@ extension AppModel {
                 if applyBoundaries(day, to: existing) { summary.upgraded += 1 } else { summary.duplicates += 1 }
                 continue
             }
-            let resort = resorts.nearest(to: pts[0].coord)
-            let map = resort.flatMap { resorts.cachedMap($0.id) }
-            let sport = day.sport ?? settings.sport, weight = settings.profile.weightKg
-            var rec = await Task.detached(priority: .userInitiated) { () -> Recording in
-                var r = Segmenter().recording(from: pts, sport: sport, resortID: resort?.id, resortName: resort?.name, map: map, source: "imported", weightKg: weight)
-                if !day.boundaries.isEmpty {
-                    let kept = Segmenter().segments(for: pts, boundaries: day.boundaries.map { ($0.kind, $0.start, $0.end) }, map: map)
-                    // Only trust the file's boundaries when they actually land on the track.
-                    if kept.contains(where: { $0.kind == .run }) { r.segments = kept; r.segmentSource = "slopes" }
-                }
-                return r
-            }.value
-            if resort == nil { rec.title = day.title ?? file.extras?.name ?? baseName }
-            if rec.stats.avgHR != nil { rec.heartSource = "file" }
-            restat(&rec, points: pts)
-            log.add(rec, points: pts)
-            summary.days += 1
-            added.append(rec.id)
-            if rec.segmentSource == "slopes" {
-                summary.slopesDays += 1
-                if day.ownRuns == rec.stats.runs { summary.slopesAgree += 1 }
-            }
-            let id = rec.id
-            Task { @MainActor in await pullVitals(id) }
-            nameRunsLater(id, resort: resort)
+            if let slopesFile = day.slopes { slopes.append(slopesFile); continue }
+            added += await store(day, label: file.label, fallbackTitle: file.extras?.name ?? baseName, into: &summary)
         }
         if let extras = file.extras {
             let got = library.add(extras, collectionName: extras.name ?? baseName)
@@ -223,6 +235,47 @@ extension AppModel {
             summary.duplicates += extras.routes.count + extras.waypoints.count - got.routes - got.pins
         }
         return added
+    }
+
+    /// Adds one day to the logbook, unless a day already here covers it.
+    @MainActor
+    private func store(_ day: ParsedDay, label: String, fallbackTitle: String?, into summary: inout ImportSummary) async -> [UUID] {
+        let pts = day.points
+        guard pts.count > 10 else { return [] }
+        // A joined day is checked part by part: the hours between its parts, when nothing was recording, are not its own.
+        let whole = pts[0].t...pts[pts.count - 1].t
+        let parts = day.slopes.map { $0.parts.isEmpty ? [whole] : $0.parts } ?? [whole]
+        let taken = parts.contains { !days(overlapping: Date(timeIntervalSinceReferenceDate: $0.lowerBound), Date(timeIntervalSinceReferenceDate: $0.upperBound)).isEmpty }
+        if taken { summary.duplicates += 1; return [] }
+        let resort = resorts.nearest(to: pts[0].coord)
+        let map = resort.flatMap { resorts.cachedMap($0.id) }
+        let sport = day.sport ?? settings.sport, weight = settings.profile.weightKg
+        var rec = await Task.detached(priority: .userInitiated) { () -> Recording in
+            var r = Segmenter().recording(from: pts, sport: sport, resortID: resort?.id, resortName: resort?.name, map: map, source: "imported", weightKg: weight)
+            if !day.boundaries.isEmpty {
+                let kept = Segmenter().segments(for: pts, actions: day.boundaries, map: map)
+                // Only trust the file's boundaries, and with them its figures, when they actually land on the track.
+                if kept.contains(where: { $0.kind == .run }) {
+                    r.segments = kept
+                    r.segmentSource = "slopes"
+                    r.recordedTotals = day.slopes?.totals
+                }
+            }
+            return r
+        }.value
+        if resort == nil { rec.title = day.title ?? fallbackTitle ?? (label as NSString).deletingPathExtension }
+        if rec.stats.avgHR != nil { rec.heartSource = "file" }
+        restat(&rec, points: pts)
+        log.add(rec, points: pts)
+        summary.days += 1
+        if rec.segmentSource == "slopes" {
+            summary.slopesDays += 1
+            if day.ownRuns == rec.stats.runs { summary.slopesAgree += 1 }
+        }
+        let id = rec.id
+        Task { @MainActor in await pullVitals(id) }
+        nameRunsLater(id, resort: resort)
+        return [id]
     }
 
     /// Days skied somewhere the built-in catalogue does not cover get their ski area looked up in OpenStreetMap,

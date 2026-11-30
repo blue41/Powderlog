@@ -205,7 +205,7 @@ struct DayHealthCard: View {
                 }
 
                 if let source = rec.heartSource {
-                    line("waveform.path.ecg", "Heart rate \(source == "health" ? "from Apple Health" : source == "file" ? "from the imported file" : "simulated for this sample day")")
+                    line("waveform.path.ecg", "Heart rate \(source == "health" ? "from Apple Health" : source == "watch" ? "from your Apple Watch, live" : source == "file" ? "from the imported file" : "simulated for this sample day")")
                 }
                 line("flame", energyText)
 

@@ -21,6 +21,8 @@ final class RecordingEngine {
     @ObservationIgnored var map: ResortMap?
     @ObservationIgnored var weightKg = 75.0
     @ObservationIgnored private var sinceRecompute = 0
+    /// Called whenever something a second screen would show has changed: a new point, or a start, pause or resume.
+    @ObservationIgnored var onChange: (() -> Void)?
     /// Latest heart-rate reading from Apple Health, stamped onto points as they arrive.
     private(set) var liveHeart: HeartSample?
 
@@ -50,21 +52,24 @@ final class RecordingEngine {
         isSimulated = source.isSimulated
         startedAt = Date()
         source.onPoint = { [weak self] p in self?.ingest(p) }
-        source.onProblem = { [weak self] p in self?.problem = p }
+        source.onProblem = { [weak self] p in self?.problem = p; self?.onChange?() }
         state = .recording
         source.start()
+        onChange?()
     }
 
     func pause() {
         guard state == .recording else { return }
         source?.stop()
         state = .paused
+        onChange?()
     }
 
     func resume() {
         guard state == .paused else { return }
         state = .recording
         source?.start()
+        onChange?()
     }
 
     private func ingest(_ p: TrackPoint) {
@@ -80,6 +85,7 @@ final class RecordingEngine {
             recompute()
         }
         if points.count % 90 == 0 { try? TrackCodec.encode(points).write(to: recoveryURL, options: .atomic) }
+        onChange?()
     }
 
     private func recompute() {

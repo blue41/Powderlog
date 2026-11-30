@@ -24,7 +24,12 @@ struct BodyProfile: Codable, Hashable, Sendable {
 enum HeartRate {
     /// Fills in heart rate on track points from separately recorded samples, interpolating between neighbours.
     /// A point further than `maxGap` seconds from the nearest sample on either side is left without a value.
-    static func merge(_ samples: [HeartSample], into pts: [TrackPoint], maxGap: TimeInterval = 90) -> (points: [TrackPoint], matched: Int) {
+    ///
+    /// With `preferExisting`, a point that already has a value keeps it and the samples only fill the gaps. That is for
+    /// a day whose heart rate came live from the watch, a reading every few seconds: Health on the phone holds only
+    /// part of the same data until the watch has finished syncing, and must not thin out or flatten what is there.
+    /// `matched` then counts only the points the samples filled.
+    static func merge(_ samples: [HeartSample], into pts: [TrackPoint], maxGap: TimeInterval = 90, preferExisting: Bool = false) -> (points: [TrackPoint], matched: Int) {
         let s = samples.filter { $0.bpm > 20 && $0.bpm < 250 }.sorted { $0.t < $1.t }
         var out = pts
         var matched = 0
@@ -32,6 +37,7 @@ enum HeartRate {
         for i in out.indices {
             let t = out[i].t
             while j < s.count, s[j].t < t { j += 1 }
+            if preferExisting, out[i].hr != nil { continue }
             // s[j-1] is the last sample before t, s[j] the first at or after it.
             let before = j > 0 ? s[j - 1] : nil
             let after = j < s.count ? s[j] : nil
@@ -150,7 +156,7 @@ extension Segmenter {
     /// The one place a day's stats are rebuilt, so heart-rate and Health-derived values survive every recompute.
     /// Call after segments or points change, after the profile changes, and after reading from Health.
     static func restat(_ rec: inout Recording, points: [TrackPoint], profile: BodyProfile) {
-        rec.stats = dayStats(pts: points, segments: rec.segments, weightKg: profile.weightKg)
+        rec.stats = dayStats(pts: points, segments: rec.segments, weightKg: profile.weightKg, recorded: rec.recordedTotals)
         let hasHeart = rec.stats.avgHR != nil
         rec.zoneSeconds = hasHeart ? HeartRate.zones(points: points, maxHR: profile.maxHR) : nil
         if !hasHeart { rec.heartSource = nil }

@@ -48,7 +48,8 @@ the same sources directly; there is no package dependency to manage in the Xcode
 | `Powderlog/Premium` | Tiers, feature gating, StoreKit 2 purchase flow, paywall |
 | `Powderlog/Services` | Network services, resort store, HealthKit bridge |
 | `Powderlog/Health` | Apple Health screen, per-day Health card, heart-rate zones, the Debug self-test |
-| `Config` | `Info.plist` additions (background location, GPX and KML file types) and entitlements |
+| `PowderlogWatch` | The Apple Watch app: live stats from the phone, start, pause and finish, and a workout that measures heart rate and energy |
+| `Config` | `Info.plist` additions (background location, GPX and KML file types; the watch's workout background mode) and entitlements |
 
 ## Bringing history in from Slopes or another tracker
 
@@ -64,10 +65,27 @@ A `.slopes` file is a zip holding `GPS.csv` and/or `RawGPS.csv` (no header: Unix
 altitude, course, speed, two accuracy figures) and `Metadata.xml`, whose `Action` elements give each lift ride and
 run. The format is not published; `PowderCore/Sources/PowderCore/SlopesFile.swift` is written from two public
 write-ups by Slopes users and tested against the sample rows they published, plus archives made by the system `zip`
-tool. It has not been run against a real `.slopes` file. When a file has actions, the imported day keeps Slopes'
-run and lift boundaries (`segmentSource == "slopes"`) so counts match the Slopes logbook, and the import summary says
-on how many days Powderlog's own detection would have counted the same number of runs. Location and sport are read
-from the metadata on a best-effort basis because their attribute names are guesses.
+tool. It has since been run against 13 real exports written by Slopes builds 8988 to 9797 (7 days at 4 resorts,
+recorded on an Apple Watch); those files are not in this repository, and the tests use made-up data in the same shape.
+
+When a file has actions, the imported day is Slopes' day, not a re-measurement of its track:
+
+- Runs and lift rides keep Slopes' boundaries and clock times (`segmentSource == "slopes"`), and each one keeps the
+  `duration`, `distance`, `vertical`, `topSpeed`, `avgSpeed` and altitude range Slopes stored for it. The day's runs,
+  lifts, vertical, distance, top speed and time on runs and lifts are sums of those, so they equal the Slopes logbook.
+- The day's recorded time and peak altitude come from the file's `Activity` (`recordedTotals`); resting time is the
+  recorded time less runs and lifts. Later recalculations (trail names arriving, heart rate from Apple Health) keep all of it.
+- Slopes starts a new file each time recording is stopped and started again. Files from the same place and the same
+  calendar day there (by the file's `timeZoneOffset`) that do not overlap are joined into one day, and a recording
+  exported twice is used once. This happens within one import, so choose all of a day's files, or the folder, together.
+- Still Powderlog's own on such a day: the day's average speed (worked out from Slopes' per-run figures; Slopes stores
+  none for the day), steepest pitch, energy, and the speed and altitude charts, which are drawn from the GPS track
+  and so can peak a little below the stated top speed or peak altitude.
+- Current Slopes builds write the sport as numbers with no published list. `sport="1"` with `equipment="2"` is read
+  as snowboard because that is what a snowboarder's exports contain; any other numbers fall back to the sport chosen
+  in the app. A sport written as a word is read as before.
+
+The import summary says on how many days Powderlog's own detection would have counted the same number of runs.
 
 A GPX that stores each run and lift as its own track is joined back into one day. A day skied somewhere outside
 the 42-resort catalogue gets its ski area looked up in OpenStreetMap so its runs can be named.
@@ -107,9 +125,46 @@ matches what Health shows.
 no watch, so the test plays one, writing tagged heart rate, energy and a snowboard workout that the app treats as
 another device's. It has not been run against a real Apple Watch.
 
-Not done: there is no watchOS app, so live heart rate while recording only appears when Health passes readings to the
-phone promptly, which in practice means a workout running on the watch. Background delivery is not used; new
-workouts are picked up when the app comes to the front.
+Background delivery is not used; new workouts are picked up when the app comes to the front.
+
+## Apple Watch
+
+`PowderlogWatch/` is a watchOS 10 app embedded in the iPhone app. The phone stays the recorder: it has the GPS track,
+the barometer and the run detection. The watch adds three things.
+
+- **Heart rate and energy.** While the phone records, the watch runs a workout session, which is what makes it measure
+  heart rate every few seconds. Each reading is sent straight to the phone and stamped onto the track, so the live
+  screen and the saved day have heart rate without waiting for Health to sync. Such a day is marked as having its
+  heart rate from the watch, and Health's copy of the same data, which reaches the phone in pieces over the next
+  minutes or hours, only fills gaps in it. The watch's active-energy figure replaces the phone's estimate when the
+  day is saved.
+- **Live stats on the wrist.** Speed, vertical, runs, time and the trail or lift name, pushed from the phone about
+  every two seconds, plus heart rate from the watch itself.
+- **Controls.** Start, pause, resume, finish and discard, from either device. Starting on the phone wakes the watch
+  app; starting on the watch starts the phone.
+
+One workout per day reaches Health, and the phone writes it, because only the phone has the route and the runs. The
+watch's workout session is ended without saving a workout; the heart rate and energy it measured are stored in Health
+by the watch regardless. A simulated (demo) day shows on the watch but never starts a workout there.
+
+The messages between the two are defined and tested in `PowderCore/Sources/PowderCore/WatchLink.swift`
+(`WatchLinkTests`), together with the rule for how the watch's workout follows the phone's recording.
+`Powderlog/Services/WatchBridge.swift` is the phone's end and `PowderlogWatch/WatchModel.swift` the watch's.
+`-watchAction start|pause|resume|finish|discard` on the watch app (Debug builds) presses that button a few seconds
+after launch, for scripted checks.
+
+Checked in a paired iPhone and Apple Watch simulator: starting from either device, live stats on the watch, pause,
+resume, finish and discard from the watch, heart rate reaching the phone's live screen and the saved day, and the
+watch's workout ending without a saved workout. Starting, pausing and resuming from the watch were also tried with
+the phone app in the background, and recording carried on after the resume.
+
+Not yet seen working: the simulator reports no active energy, so the energy hand-over has never carried a real
+figure. Nothing here has run on a real watch. In particular, starting or resuming from the watch while the phone is
+locked in a pocket depends on iOS letting the phone app begin location updates in the background with When In Use
+access; the simulator allowed it, which does not show a phone will. Until that is tried on a device, start the day on
+the phone.
+
+Not done: the watch cannot record on its own with the phone left behind, and there are no complications.
 
 ## Data sources
 

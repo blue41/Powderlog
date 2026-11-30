@@ -13,6 +13,7 @@ final class AppModel {
     let entitlements = Entitlements()
     let engine = RecordingEngine()
     let health = HealthService()
+    let watch = WatchBridge()
     let friendsService: FriendsService = SimulatedFriends()
     let liftStatus: LiftStatusProvider = SimulatedLiftStatus()
 
@@ -33,10 +34,17 @@ final class AppModel {
     /// Days with a Health save in flight, so two saves of one day cannot overlap and leave two workouts.
     @ObservationIgnored private var savingToHealth: Set<UUID> = []
     @ObservationIgnored private var namingTried: Set<UUID> = []
+    /// Active energy the watch has measured during the recording in progress, in kilocalories.
+    @ObservationIgnored private var watchEnergy: Double?
+    /// Heart-rate readings the watch has sent during the recording in progress.
+    @ObservationIgnored private var watchHeartReadings = 0
 
     var units: Units { settings.u }
 
-    init() { migrateStoredDays() }
+    init() {
+        migrateStoredDays()
+        connectWatch()
+    }
 
     func day(_ id: UUID) -> Recording? { log.recordings.first { $0.id == id } }
 
@@ -60,9 +68,67 @@ final class AppModel {
         if entitlements.has(feature) { action() } else { paywall = feature }
     }
 
+    // MARK: Apple Watch
+
+    private func connectWatch() {
+        watch.onCommand = { [weak self] command in self?.handle(command) ?? WatchStatus() }
+        watch.onHeart = { [weak self] reading in
+            guard let self, engine.state != .idle, !engine.isSimulated else { return }
+            engine.heartRate(HeartSample(t: reading.t, bpm: (reading.bpm * 10).rounded() / 10))
+            watchHeartReadings += 1
+            if let kcal = reading.kcal { watchEnergy = kcal }
+        }
+        engine.onChange = { [weak self] in
+            guard let self else { return }
+            watch.push(watchStatus())
+        }
+        watch.activate()
+    }
+
+    /// The recording as the watch should show it right now.
+    func watchStatus() -> WatchStatus {
+        var s = WatchStatus()
+        s.sport = engine.state == .idle ? settings.sport : engine.sport
+        s.metric = settings.units == .metric
+        s.sentAt = Date().timeIntervalSinceReferenceDate
+        guard engine.state != .idle else { return s }
+        s.phase = engine.state == .paused ? .paused : .recording
+        s.simulated = engine.isSimulated
+        s.startedAt = engine.startedAt?.timeIntervalSinceReferenceDate
+        s.elapsed = engine.elapsed
+        s.speed = engine.state == .paused ? 0 : engine.currentSpeed
+        s.topSpeed = engine.stats.topSpeed
+        s.vertical = engine.stats.vertical
+        s.distance = engine.stats.distance
+        s.altitude = engine.last?.alt ?? 0
+        s.runs = engine.stats.runs
+        s.lifts = engine.stats.lifts
+        s.kind = engine.currentKind
+        s.segmentName = engine.currentKind == .idle ? nil : engine.currentSegment?.name
+        s.hasFix = !engine.points.isEmpty
+        s.problem = engine.problem
+        return s
+    }
+
+    /// Carries out a button press on the watch and returns what the watch should show next.
+    private func handle(_ command: WatchCommand) -> WatchStatus {
+        switch command.action {
+        case .start: if engine.state == .idle { startRecording(fromWatch: true) }
+        case .pause: engine.pause()
+        case .resume: engine.resume()
+        case .finish: if engine.state != .idle { return finishRecording() }
+        case .discard: if engine.state != .idle { return discardRecording() }
+        case .refresh: break
+        }
+        return watchStatus()
+    }
+
     // MARK: Recording
 
-    func startRecording() {
+    /// `fromWatch` is true when the rider pressed Start on the watch, which is already starting its own workout.
+    func startRecording(fromWatch: Bool = false) {
+        watchEnergy = nil
+        watchHeartReadings = 0
         engine.weightKg = settings.weightKg
         if settings.demoMode {
             let map = resorts.bundledDemoMap()
@@ -74,15 +140,33 @@ final class AppModel {
             if settings.healthConnected, settings.readHealthVitals {
                 health.startLiveHeartRate { [weak engine] sample in engine?.heartRate(sample) }
             }
+            if !fromWatch { watch.launchWatchApp(for: settings.sport, store: health.store) }
         }
+        watch.push(watchStatus(), force: true)
     }
 
-    func discardRecording() {
+    /// Tells the watch the recording is over. `last` is the status from just before it ended, so the watch can show the totals.
+    private func closeOnWatch(_ last: WatchStatus, _ how: WatchStatus.Ended) -> WatchStatus {
+        var s = last
+        s.phase = .idle
+        s.speed = 0
+        s.ended = how
+        s.sentAt = Date().timeIntervalSinceReferenceDate
+        watch.push(s, force: true)
+        return s
+    }
+
+    @discardableResult
+    func discardRecording() -> WatchStatus {
+        let last = watchStatus()
         health.stopLiveHeartRate()
         engine.discard()
+        return closeOnWatch(last, .discarded)
     }
 
-    func finishRecording() {
+    @discardableResult
+    func finishRecording() -> WatchStatus {
+        let last = watchStatus()
         var resort: Resort?
         if engine.isSimulated {
             resort = resorts.demoResort
@@ -91,10 +175,13 @@ final class AppModel {
             engine.map = resort.flatMap { resorts.cachedMap($0.id) }
         }
         health.stopLiveHeartRate()
-        guard let finished = engine.finish(resort: resort) else { return }
+        guard let finished = engine.finish(resort: resort) else { return closeOnWatch(last, .tooShort) }
         var rec = finished.0
         let pts = finished.1
-        if rec.stats.avgHR != nil { rec.heartSource = rec.source == "demo" ? "sample" : "health" }
+        if rec.stats.avgHR != nil { rec.heartSource = rec.source == "demo" ? "sample" : watchHeartReadings > 0 ? "watch" : "health" }
+        // The watch measured this during its workout and has already put it in Health, so it counts as measured
+        // straight away instead of waiting for Health to pass it to the phone.
+        if rec.source == "recorded", let kcal = watchEnergy, kcal > 1 { rec.healthEnergy = kcal }
         restat(&rec, points: pts)
         log.add(rec, points: pts)
         justFinished = rec
@@ -107,6 +194,14 @@ final class AppModel {
             }
             nameRunsLater(id, resort: resort)
         }
+        var closing = last
+        closing.runs = rec.stats.runs
+        closing.lifts = rec.stats.lifts
+        closing.vertical = rec.stats.vertical
+        closing.distance = rec.stats.distance
+        closing.topSpeed = rec.stats.topSpeed
+        closing.elapsed = rec.end.timeIntervalSince(rec.start)
+        return closeOnWatch(closing, .saved)
     }
 
     /// Gives a day's runs and lifts their names if an earlier attempt could not, e.g. because the trail map
@@ -261,21 +356,27 @@ final class AppModel {
         var pts = log.points(for: id)
         var found: [String] = []
         var pointsChanged = false
+        /// The day's heart rate, and with it its energy figure, came straight from the watch while recording.
+        let live = rec.heartSource == "watch"
 
         // Heart rate that came inside a file belongs to that track; Health's is only used when the day has none of its own.
         if !vitals.heart.isEmpty, rec.heartSource != "file" {
             // Workouts give a reading every few seconds, background readings one every several minutes. Bridge accordingly.
             let gaps = zip(vitals.heart.dropFirst(), vitals.heart).map { $0.t - $1.t }.sorted()
             let median = gaps.isEmpty ? 5 : gaps[gaps.count / 2]
-            let merged = HeartRate.merge(vitals.heart, into: pts, maxGap: min(420, max(90, median * 2.5)))
+            // A day with readings straight from the watch already has the best there is; Health, which holds only part
+            // of the same data until the watch has synced, fills any gaps and replaces nothing.
+            let merged = HeartRate.merge(vitals.heart, into: pts, maxGap: min(420, max(90, median * 2.5)), preferExisting: live)
             if merged.matched > 0, merged.points != pts {
                 pts = merged.points
-                rec.heartSource = "health"
+                if !live { rec.heartSource = "health" }
                 pointsChanged = true
                 found.append("heart rate")
             }
         }
-        if let kcal = vitals.activeEnergy, rec.healthEnergy.map({ abs($0 - kcal) > 0.5 }) ?? true {
+        // A watch hands its samples to the phone over minutes or hours, so on a day the watch reported on itself a total
+        // smaller than its own figure means the sync is still under way, and the larger figure stands.
+        if let kcal = vitals.activeEnergy, rec.healthEnergy.map({ live ? kcal - $0 > 0.5 : abs($0 - kcal) > 0.5 }) ?? true {
             rec.healthEnergy = kcal
             found.append("energy from \(vitals.energySourceName ?? "another device")")
         }

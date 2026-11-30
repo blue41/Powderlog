@@ -18,6 +18,29 @@ final class FitnessTests: XCTestCase {
         XCTAssertEqual(out[10].hr, 150)
     }
 
+    func testMergeCanLeaveLiveReadingsAlone() {
+        // The watch sent a reading with most points while recording, but the link dropped for points 20-24.
+        // Health on the phone has only two samples so far.
+        var pts = (0..<61).map { TrackPoint(t: Double($0) * 10, lat: 46, lon: 7, alt: 1000, hr: 120 + Double($0)) }
+        for i in 20...24 { pts[i].hr = nil }
+        let synced = [HeartSample(t: 0, bpm: 100), HeartSample(t: 210, bpm: 90), HeartSample(t: 230, bpm: 94)]
+
+        let (plain, _) = HeartRate.merge(synced, into: pts, maxGap: 90)
+        XCTAssertNil(plain[40].hr, "a plain merge of a partial sync wipes what was recorded live")
+        XCTAssertEqual(plain[3].hr, 100, "and flattens what it does not wipe")
+
+        let (kept, filled) = HeartRate.merge(synced, into: pts, maxGap: 90, preferExisting: true)
+        XCTAssertEqual(kept[3].hr, 123, "a live reading is never replaced")
+        XCTAssertEqual(kept[40].hr, 160)
+        XCTAssertEqual(kept[22].hr ?? 0, 92, accuracy: 0.1, "the gap is filled from Health")
+        XCTAssertEqual(filled, 5, "only the gap counts as filled")
+        XCTAssertEqual(HeartRate.coverage(kept), 1, accuracy: 0.001)
+
+        let (untouched, none) = HeartRate.merge([HeartSample(t: 0, bpm: 100)], into: kept, maxGap: 90, preferExisting: true)
+        XCTAssertEqual(untouched, kept)
+        XCTAssertEqual(none, 0)
+    }
+
     func testMergeLeavesLongGapsEmptyAndDropsNonsense() {
         let pts = (0..<61).map { TrackPoint(t: Double($0) * 10, lat: 46, lon: 7, alt: 1000) }
         let samples = [HeartSample(t: 0, bpm: 110), HeartSample(t: 20, bpm: 0), HeartSample(t: 600, bpm: 130), HeartSample(t: 300, bpm: 400)]

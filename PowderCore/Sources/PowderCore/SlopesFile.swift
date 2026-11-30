@@ -6,14 +6,49 @@ import Foundation
 /// the file is a zip holding `GPS.csv` and/or `RawGPS.csv` (no header; Unix time, latitude, longitude, altitude,
 /// course, speed, then two accuracy figures) and `Metadata.xml`, whose `Action` elements give each lift ride and
 /// run with `start`, `end`, `type` and `numberOfType`. Everything else in the metadata is read on a best-effort
-/// basis, because its names are not documented.
+/// basis, because its names are not documented. The figures Slopes stored for each run, lift ride and recording
+/// (`distance`, `vertical`, `topSpeed` and so on, in metres and seconds) were checked against real exports from
+/// Slopes builds 8988 to 9797.
 struct SlopesFile: Sendable {
+    /// What Slopes itself measured for a run or lift ride. A day imported from the file shows these instead of
+    /// figures re-measured from the track, so it reads the same as it does in the Slopes logbook.
+    struct Recorded: Hashable, Sendable {
+        var duration: TimeInterval?
+        var distance: Double?
+        /// Metres dropped on a run or climbed on a lift.
+        var vertical: Double?
+        var topSpeed: Double?
+        var avgSpeed: Double?
+        var minAlt: Double?
+        var maxAlt: Double?
+
+        var isEmpty: Bool { self == Recorded() }
+
+        /// Replaces the measured figures with the recorded ones, field by field, where the file had them.
+        func apply(to s: inout SegmentStats, kind: SegmentKind) {
+            if let duration { s.duration = duration }
+            if let distance { s.distance = distance }
+            if let vertical { s.vertical = vertical }
+            if let topSpeed { s.topSpeed = topSpeed }
+            if let avgSpeed { s.avgSpeed = avgSpeed }
+            if let minAlt, let maxAlt {
+                s.startAlt = kind == .lift ? minAlt : maxAlt
+                s.endAlt = kind == .lift ? maxAlt : minAlt
+            }
+            if distance != nil || vertical != nil {
+                s.avgPitch = s.distance > 0 ? atan2(s.vertical, s.distance) * 180 / .pi : 0
+                if kind == .run { s.maxPitch = max(s.maxPitch, s.avgPitch) }
+            }
+        }
+    }
+
     /// A lift ride or run as Slopes recorded it.
     struct Action: Hashable, Sendable {
         var kind: SegmentKind
         var start: TimeInterval
         var end: TimeInterval
         var number: Int?
+        var recorded = Recorded()
     }
 
     var points: [TrackPoint] = []
@@ -22,6 +57,16 @@ struct SlopesFile: Sendable {
     var sport: Sport?
     /// Which of the two GPS files the points came from.
     var gpsFile = ""
+    /// Slopes' own id for the recording; the same recording exported twice carries the same one.
+    var identifier: String?
+    /// The resort's offset from UTC in hours, which decides the calendar day the recording belongs to.
+    var zoneHours: Double?
+    /// Day figures Slopes stored that cannot be worked out from the runs and lift rides.
+    var totals = RecordedTotals()
+    /// How many files this was joined from.
+    var pieces = 1
+    /// When it was joined from several files, the stretch of time each one covered.
+    var parts: [ClosedRange<TimeInterval>] = []
 
     var runCount: Int { actions.filter { $0.kind == .run }.count }
 
@@ -51,6 +96,9 @@ struct SlopesFile: Sendable {
             file.actions = m.actions
             file.locationName = m.locationName
             file.sport = m.sport
+            file.identifier = m.identifier
+            file.zoneHours = m.zoneHours
+            file.totals = m.totals
         }
         return file
     }
@@ -89,18 +137,36 @@ struct SlopesFile: Sendable {
         return nil
     }
 
-    static func parseMetadata(_ data: Data) -> (actions: [Action], locationName: String?, sport: Sport?) {
+    struct Metadata {
+        var actions: [Action] = []
+        var locationName: String?
+        var sport: Sport?
+        var identifier: String?
+        var zoneHours: Double?
+        var totals = RecordedTotals()
+    }
+
+    static func parseMetadata(_ data: Data) -> Metadata {
         let d = MetadataDelegate()
         let parser = XMLParser(data: data)
         parser.delegate = d
         parser.parse()
-        return (d.actions.sorted { $0.start < $1.start }, d.locationName, d.sport)
+        return Metadata(actions: d.actions.sorted { $0.start < $1.start }, locationName: d.locationName, sport: d.sport, identifier: d.identifier, zoneHours: d.zoneHours, totals: d.totals)
     }
 
     private final class MetadataDelegate: NSObject, XMLParserDelegate {
         var actions: [Action] = []
         var locationName: String?
         var sport: Sport?
+        var identifier: String?
+        var zoneHours: Double?
+        var totals = RecordedTotals()
+
+        /// A measurement attribute: a plain number that is not negative.
+        private func number(_ attrs: [String: String], _ key: String) -> Double? {
+            guard let v = attrs[key].flatMap({ Double($0.trimmingCharacters(in: .whitespaces)) }), v.isFinite, v >= 0 else { return nil }
+            return v
+        }
 
         func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String]) {
             let attrs = Dictionary(attributes.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { a, _ in a })
@@ -108,8 +174,17 @@ struct SlopesFile: Sendable {
                 guard let type = attrs["type"]?.lowercased(), let s = attrs["start"].flatMap(SlopesFile.parseDate), let e = attrs["end"].flatMap(SlopesFile.parseDate), e > s else { return }
                 let kind: SegmentKind? = type == "run" ? .run : type == "lift" ? .lift : nil
                 guard let kind else { return }
-                actions.append(Action(kind: kind, start: s.timeIntervalSinceReferenceDate, end: e.timeIntervalSinceReferenceDate, number: attrs["numberoftype"].flatMap(Int.init)))
+                let recorded = Recorded(
+                    duration: number(attrs, "duration"), distance: number(attrs, "distance"), vertical: number(attrs, "vertical"), topSpeed: number(attrs, "topspeed"),
+                    avgSpeed: number(attrs, "avgspeed"), minAlt: number(attrs, "minalt"), maxAlt: number(attrs, "maxalt"))
+                actions.append(Action(kind: kind, start: s.timeIntervalSinceReferenceDate, end: e.timeIntervalSinceReferenceDate, number: attrs["numberoftype"].flatMap(Int.init), recorded: recorded))
                 return
+            }
+            if name.lowercased() == "activity" {
+                identifier = attrs["identifier"].flatMap { $0.isEmpty ? nil : $0.lowercased() }
+                zoneHours = attrs["timezoneoffset"].flatMap { Double($0) }.flatMap { abs($0) <= 14 ? $0 : nil }
+                totals.duration = number(attrs, "duration")
+                totals.peakAltitude = number(attrs, "peakaltitude")
             }
             // The names below are guesses at undocumented attributes; a miss just leaves the value empty.
             if locationName == nil {
@@ -120,8 +195,61 @@ struct SlopesFile: Sendable {
                 else if value.contains("tele") { sport = .telemark }
                 else if value.contains("nordic") || value.contains("cross") { sport = .nordic }
                 else if value.contains("ski") { sport = .ski }
+                // Current builds write numbers instead of names, and no list of them is published. The one pair
+                // identified so far, from a snowboarder's own exports, is sport 1 with equipment 2.
+                else if attrs["sport"] == "1", attrs["equipment"] == "2" { sport = .snowboard }
             }
         }
+    }
+}
+
+extension SlopesFile {
+    /// When the recording began, in seconds since the reference date.
+    var startTime: TimeInterval { min(points.first?.t ?? .greatestFiniteMagnitude, actions.first?.start ?? .greatestFiniteMagnitude) }
+    var endTime: TimeInterval { max(points.last?.t ?? -.greatestFiniteMagnitude, actions.last?.end ?? -.greatestFiniteMagnitude) }
+
+    /// The calendar day at the resort, counted in days since the Unix epoch. Without a recorded offset the
+    /// longitude gives one that is close enough to keep an evening session on its own day.
+    var localDay: Int {
+        let zone = zoneHours ?? ((points.first?.lon ?? 0) / 15).rounded()
+        return Int(((startTime + SlopesFile.epochOffset + zone * 3600) / 86400).rounded(.down))
+    }
+
+    /// Slopes starts a new file each time recording is stopped and started again, so one day out can arrive as
+    /// several files. Joins files from the same place and the same calendar day there whose recordings do not
+    /// overlap; their runs, lift rides and figures are kept as they are and only put in time order.
+    /// A recording that appears twice (same Slopes id) is counted in `repeats` and used once.
+    static func joined(_ files: [SlopesFile]) -> (days: [SlopesFile], repeats: Int) {
+        var seen = Set<String>(), repeats = 0
+        var groups: [[SlopesFile]] = []
+        for file in files.sorted(by: { $0.startTime < $1.startTime }) {
+            if let id = file.identifier, !seen.insert(id).inserted { repeats += 1; continue }
+            let place = file.locationName?.trimmingCharacters(in: .whitespaces).lowercased()
+            let fits = groups.firstIndex { group in
+                guard let first = group.first, first.localDay == file.localDay, first.locationName?.trimmingCharacters(in: .whitespaces).lowercased() == place else { return false }
+                if let a = first.points.first, let b = file.points.first, Geo.distance(a.coord, b.coord) > 30_000 { return false }
+                return group.allSatisfy { file.startTime > $0.endTime || file.endTime < $0.startTime }
+            }
+            if let fits { groups[fits].append(file) } else { groups.append([file]) }
+        }
+        let days = groups.map { group -> SlopesFile in
+            guard group.count > 1, var day = group.first else { return group[0] }
+            let ordered = group.flatMap(\.points).sorted { $0.t < $1.t }
+            var unique: [TrackPoint] = []
+            unique.reserveCapacity(ordered.count)
+            for p in ordered where unique.last.map({ p.t > $0.t }) ?? true { unique.append(p) }
+            day.points = unique
+            day.actions = group.flatMap(\.actions).sorted { $0.start < $1.start }
+            day.sport = group.compactMap(\.sport).first
+            day.pieces = group.count
+            day.parts = group.map { $0.startTime...max($0.startTime, $0.endTime) }
+            // A total is only known for the day when every piece has it.
+            let durations = group.compactMap(\.totals.duration)
+            day.totals.duration = durations.count == group.count ? durations.reduce(0, +) : nil
+            day.totals.peakAltitude = group.compactMap(\.totals.peakAltitude).max()
+            return day
+        }
+        return (days, repeats)
     }
 }
 

@@ -52,7 +52,8 @@ enum Zip {
         }
         guard end >= 0 else { throw Failure.damaged("no directory found") }
         let count = u16(data, end + 10), size = u32(data, end + 12), offset = u32(data, end + 16)
-        if count == 0xFFFF || offset == 0xFFFF_FFFF { throw Failure.unsupported("the zip64 format") }
+        // Compared as UInt32 so this also compiles for the watch, where Int is 32 bits wide.
+        if count == 0xFFFF || UInt32(truncatingIfNeeded: offset) == UInt32.max { throw Failure.unsupported("the zip64 format") }
         guard offset + size <= data.count else { throw Failure.damaged("directory out of range") }
 
         var out: [Entry] = []

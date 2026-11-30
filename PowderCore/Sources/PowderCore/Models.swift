@@ -99,6 +99,14 @@ struct DayStats: Codable, Hashable, Sendable {
     var maxHR: Double?
 }
 
+/// Day figures taken from another app's file that cannot be worked out from the day's runs and lift rides.
+struct RecordedTotals: Codable, Hashable, Sendable {
+    /// Seconds the other app counted as the recording, which leaves out time when it was stopped.
+    var duration: TimeInterval?
+    /// Metres above sea level.
+    var peakAltitude: Double?
+}
+
 /// Everything about a day except the raw points, so lists load quickly.
 struct Recording: Codable, Hashable, Sendable, Identifiable {
     var id: UUID
@@ -132,7 +140,7 @@ struct Recording: Codable, Hashable, Sendable, Identifiable {
     /// Active kilocalories measured by another device for this day's time window, read from Apple Health.
     var healthEnergy: Double?
     var energySource: Energy.Source?
-    /// Where heart rate came from: "health", "file" or "sample".
+    /// Where heart rate came from: "watch" (sent live by the watch app while recording), "health", "file" or "sample".
     var heartSource: String?
     /// Seconds in each of five heart-rate zones.
     var zoneSeconds: [Double]?
@@ -141,6 +149,9 @@ struct Recording: Codable, Hashable, Sendable, Identifiable {
     /// Set when runs and lifts were taken from another app's file instead of detected here, e.g. "slopes".
     /// Such boundaries are kept as they are when the day is re-matched to a trail map.
     var segmentSource: String?
+    /// Set with `segmentSource` when the file also gave the day's own figures. Each run and lift ride then carries the
+    /// other app's distance, vertical and speeds in its stats, and these totals replace the ones measured from the track.
+    var recordedTotals: RecordedTotals?
 
     var runs: [Segment] { segments.filter { $0.kind == .run } }
     var liftRides: [Segment] { segments.filter { $0.kind == .lift } }

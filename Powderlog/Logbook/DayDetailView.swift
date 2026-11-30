@@ -220,6 +220,7 @@ struct DayDetailView: View {
                         HStack {
                             Text("Heart rate").font(.headline)
                             if rec.heartSource == "health" { Image(systemName: "heart.fill").font(.caption).foregroundStyle(.pink).accessibilityLabel("from Apple Health") }
+                            if rec.heartSource == "watch" { Image(systemName: "applewatch").font(.caption).foregroundStyle(.pink).accessibilityLabel("from your Apple Watch") }
                             Spacer()
                             if let a = rec.stats.avgHR, let m = rec.stats.maxHR { Text("avg \(Int(a)) · max \(Int(m)) bpm").font(.caption).foregroundStyle(.secondary) }
                         }

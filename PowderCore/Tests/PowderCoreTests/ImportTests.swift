@@ -163,6 +163,149 @@ final class ImportTests: XCTestCase {
         XCTAssertEqual(renamed.map(\.end), fewer.map(\.end))
     }
 
+    /// A Slopes-shaped backup for one stretch of a day, written the way current builds write it: numbers for the
+    /// sport, each action with Slopes' own figures, and clock strings whose offset is not the resort's.
+    func recordedArchive(_ pts: [TrackPoint], actions: [(kind: SegmentKind, start: TimeInterval, end: TimeInterval, duration: Int, distance: Double, vertical: Double, top: Double, avg: Double, lo: Int, hi: Int)],
+                         id: String, zone: Int = -8, duration: Int, peak: Int, place: String = "Test Hill") throws -> Data {
+        let csv = pts.map { String(format: "%.6f,%.6f,%.6f,%.1f,%.1f,%.6f,%.1f,%.1f", $0.t + SlopesFile.epochOffset, $0.lat, $0.lon, $0.alt, 0.0, max(0, $0.speed), 4.0, 6.0) }.joined(separator: "\n")
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(secondsFromGMT: -5 * 3600)
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss Z"
+        func clock(_ t: TimeInterval) -> String { f.string(from: Date(timeIntervalSinceReferenceDate: t)) }
+        var n: [SegmentKind: Int] = [:]
+        let lines = actions.map { a -> String in
+            n[a.kind, default: 0] += 1
+            return "<Action start=\"\(clock(a.start))\" end=\"\(clock(a.end))\" type=\"\(a.kind == .run ? "Run" : "Lift")\" numberOfType=\"\(n[a.kind]!)\" duration=\"\(a.duration)\" distance=\"\(a.distance)\" vertical=\"\(a.vertical)\" topSpeed=\"\(a.top)\" avgSpeed=\"\(a.avg)\" minAlt=\"\(a.lo)\" maxAlt=\"\(a.hi)\" minSpeed=\"0\" timeOfDay=\"1\"></Action>"
+        }.joined()
+        let xml = "<Activity altitudeOffset=\"0\" ascent=\"0\" duration=\"\(duration)\" equipment=\"2\" identifier=\"\(id)\" locationName=\"\(place)\" peakAltitude=\"\(peak)\" sport=\"1\" source=\"5\" timeZoneOffset=\"\(zone)\"><actions>\(lines)</actions></Activity>"
+        return try makeZip(["GPS.csv": Data(csv.utf8), "RawGPS.csv": Data(csv.utf8), "Metadata.xml": Data(xml.utf8)])
+    }
+
+    /// Two stretches of one made-up day, split where the recorder was stopped, with figures that deliberately differ
+    /// from anything the track would measure.
+    func splitDay() throws -> (first: Data, second: Data, pts: [TrackPoint]) {
+        let (pts, rec) = simulatedDay()
+        let moving = rec.segments.filter { $0.kind != .idle }
+        let cut = moving[moving.count / 2]
+        let early = moving.filter { $0.id < cut.id }, late = moving.filter { $0.id >= cut.id }
+        func actions(_ segs: [Segment], _ base: Double) -> [(kind: SegmentKind, start: TimeInterval, end: TimeInterval, duration: Int, distance: Double, vertical: Double, top: Double, avg: Double, lo: Int, hi: Int)] {
+            segs.enumerated().map { i, s in
+                (s.kind, s.startTime.rounded(), s.endTime.rounded(), 100 + i, base + Double(i) * 10.25, 50.5 + Double(i), s.kind == .run ? 11.125 + Double(i) * 0.5 : 2.5, s.kind == .run ? 6.5 : 2, 1000 + i, 1300 + i)
+            }
+        }
+        let a = Array(pts[..<cut.start]), b = Array(pts[cut.start...])
+        return (try recordedArchive(a, actions: actions(early, 700), id: "AAAA-1", duration: 2000, peak: 1311),
+                try recordedArchive(b, actions: actions(late, 900), id: "bbbb-2", duration: 3000, peak: 1322), pts)
+    }
+
+    func testSlopesFiguresAreReadFromTheFile() throws {
+        let file = try SlopesFile.parse(try splitDay().first)
+        XCTAssertEqual(file.sport, .snowboard, "sport 1 with equipment 2")
+        XCTAssertEqual(file.identifier, "aaaa-1")
+        XCTAssertEqual(file.zoneHours, -8)
+        XCTAssertEqual(file.totals, RecordedTotals(duration: 2000, peakAltitude: 1311))
+        let first = try XCTUnwrap(file.actions.first)
+        XCTAssertEqual(first.recorded, SlopesFile.Recorded(duration: 100, distance: 700, vertical: 50.5, topSpeed: first.kind == .run ? 11.125 : 2.5, avgSpeed: first.kind == .run ? 6.5 : 2, minAlt: 1000, maxAlt: 1300))
+        // Other numbers, and files without figures, leave things as they were.
+        let plain = SlopesFile.parseMetadata(Data("<Activity sport=\"1\" equipment=\"1\" duration=\"-4\"><Action start=\"2024-01-25 09:27:35 -0700\" end=\"2024-01-25 09:32:36 -0700\" type=\"Run\" distance=\"abc\"/></Activity>".utf8))
+        XCTAssertNil(plain.sport)
+        XCTAssertNil(plain.totals.duration)
+        XCTAssertTrue(plain.actions[0].recorded.isEmpty)
+    }
+
+    func testSplitSlopesFilesBecomeOneDayWithSlopesFigures() throws {
+        let (first, second, pts) = try splitDay()
+        let a = try SlopesFile.parse(first), b = try SlopesFile.parse(second)
+        // Given out of order, with the first one repeated as a re-export would be.
+        let joined = SlopesFile.joined([b, a, a])
+        XCTAssertEqual(joined.repeats, 1)
+        XCTAssertEqual(joined.days.count, 1)
+        let day = try XCTUnwrap(joined.days.first)
+        XCTAssertEqual(day.pieces, 2)
+        XCTAssertEqual(day.parts.count, 2)
+        XCTAssertEqual(day.points.count, pts.count)
+        XCTAssertEqual(day.actions.count, a.actions.count + b.actions.count)
+        XCTAssertEqual(day.actions.map(\.start), day.actions.map(\.start).sorted())
+        XCTAssertEqual(day.totals, RecordedTotals(duration: 5000, peakAltitude: 1322))
+
+        var rec = Segmenter().recording(from: day.points, sport: .snowboard, source: "imported")
+        rec.segments = Segmenter().segments(for: day.points, actions: day.actions)
+        rec.segmentSource = "slopes"
+        rec.recordedTotals = day.totals
+        Segmenter.restat(&rec, points: day.points, profile: BodyProfile())
+        let runs = day.actions.filter { $0.kind == .run }, lifts = day.actions.filter { $0.kind == .lift }
+        func check(_ rec: Recording, _ note: String) {
+            XCTAssertEqual(rec.stats.runs, runs.count, note)
+            XCTAssertEqual(rec.stats.lifts, lifts.count, note)
+            XCTAssertEqual(rec.stats.vertical, runs.reduce(0) { $0 + $1.recorded.vertical! }, accuracy: 1e-9, note)
+            XCTAssertEqual(rec.stats.distance, runs.reduce(0) { $0 + $1.recorded.distance! }, accuracy: 1e-9, note)
+            XCTAssertEqual(rec.stats.topSpeed, runs.map { $0.recorded.topSpeed! }.max()!, note)
+            XCTAssertEqual(rec.stats.runTime, runs.reduce(0) { $0 + $1.recorded.duration! }, note)
+            XCTAssertEqual(rec.stats.liftTime, lifts.reduce(0) { $0 + $1.recorded.duration! }, note)
+            XCTAssertEqual(rec.stats.liftDistance, lifts.reduce(0) { $0 + $1.recorded.distance! }, accuracy: 1e-9, note)
+            XCTAssertEqual(rec.stats.totalTime, 5000, note)
+            XCTAssertEqual(rec.stats.idleTime, 5000 - rec.stats.runTime - rec.stats.liftTime, note)
+            XCTAssertEqual(rec.stats.maxAlt, 1322, note)
+            XCTAssertEqual(rec.stats.avgSpeed, 6.5, accuracy: 1e-9, note)
+            for (seg, action) in zip(rec.segments.filter { $0.kind != .idle }, day.actions) {
+                XCTAssertEqual(seg.kind, action.kind, note)
+                XCTAssertEqual(seg.stats.distance, action.recorded.distance, note)
+                XCTAssertEqual(seg.stats.vertical, action.recorded.vertical, note)
+                XCTAssertEqual(seg.stats.topSpeed, action.recorded.topSpeed, note)
+                XCTAssertEqual(seg.stats.avgSpeed, action.recorded.avgSpeed, note)
+                XCTAssertEqual(seg.stats.duration, action.recorded.duration, note)
+                XCTAssertEqual(seg.startTime, action.start, note)
+                XCTAssertEqual(seg.endTime, action.end, note)
+                XCTAssertEqual(seg.stats.startAlt, seg.kind == .run ? action.recorded.maxAlt : action.recorded.minAlt, note)
+            }
+        }
+        check(rec, "as imported")
+
+        // What happens later on the phone must not bring the track's own measurements back: trail names arriving...
+        rec.segments = Segmenter.named(rec.segments, pts: day.points, map: SkiDaySimulator.testHill())
+        Segmenter.restat(&rec, points: day.points, profile: BodyProfile())
+        XCTAssertTrue(rec.segments.contains { $0.name != nil })
+        check(rec, "after trail names")
+
+        // ...heart rate arriving from Apple Health...
+        let samples = stride(from: day.points[0].t, to: day.points[day.points.count - 1].t, by: 5).map { HeartSample(t: $0, bpm: 120) }
+        let merged = HeartRate.merge(samples, into: day.points)
+        Segmenter.restat(&rec, points: merged.points, profile: BodyProfile())
+        XCTAssertNotNil(rec.stats.avgHR)
+        check(rec, "after heart rate")
+
+        // ...and the day being saved and loaded again.
+        let reloaded = try JSONDecoder().decode(Recording.self, from: JSONEncoder().encode(rec))
+        XCTAssertEqual(reloaded, rec)
+        check(reloaded, "after a save and load")
+    }
+
+    func testSlopesFilesFromOtherDaysPlacesOrOverlappingTimesStayApart() throws {
+        let (first, second, _) = try splitDay()
+        let a = try SlopesFile.parse(first), b = try SlopesFile.parse(second)
+        var nextDay = b
+        nextDay.identifier = "next"
+        nextDay.points = b.points.map { var p = $0; p.t += 86400; return p }
+        nextDay.actions = b.actions.map { var x = $0; x.start += 86400; x.end += 86400; return x }
+        var elsewhere = b
+        elsewhere.identifier = "elsewhere"
+        elsewhere.locationName = "Other Hill"
+        var again = a
+        again.identifier = "again"
+        XCTAssertEqual(SlopesFile.joined([a, nextDay]).days.map(\.pieces), [1, 1])
+        XCTAssertEqual(SlopesFile.joined([a, elsewhere]).days.map(\.pieces), [1, 1])
+        XCTAssertEqual(SlopesFile.joined([a, again]).days.map(\.pieces), [1, 1], "the same stretch under another id is not a second part")
+        // An evening session that runs past midnight UTC still belongs to the resort's calendar day.
+        var evening = a, later = b
+        let shift = 86400 - (a.startTime + SlopesFile.epochOffset).truncatingRemainder(dividingBy: 86400) - 1800
+        for i in evening.points.indices { evening.points[i].t += shift }
+        for i in evening.actions.indices { evening.actions[i].start += shift; evening.actions[i].end += shift }
+        for i in later.points.indices { later.points[i].t += shift }
+        for i in later.actions.indices { later.actions[i].start += shift; later.actions[i].end += shift }
+        XCTAssertEqual(SlopesFile.joined([evening, later]).days.map(\.pieces), [2])
+    }
+
     func testNotASlopesFile() throws {
         let zip = try makeZip(["notes.txt": Data("hello".utf8)])
         XCTAssertFalse(SlopesFile.matches(try Zip.entries(zip)))

@@ -47,8 +47,14 @@ struct SettingsView: View {
                         } label: { Label("Apple Health", systemImage: "heart.fill").foregroundStyle(.pink) }
                     }
                     .accessibilityIdentifier("openHealth")
+                    if model.watch.supported {
+                        LabeledContent {
+                            Text(model.watch.summary)
+                        } label: { Label("Apple Watch", systemImage: "applewatch") }
+                        .accessibilityIdentifier("watchStatus")
+                    }
                 } footer: {
-                    Text("Weight, age and sex are used for energy and heart-rate zones. Whatever Apple Health shares replaces the fields above.")
+                    Text("Weight, age and sex are used for energy and heart-rate zones. Whatever Apple Health shares replaces the fields above. With Powderlog on your Apple Watch, the watch measures heart rate and energy while your iPhone records, and can start, pause and finish a day from your wrist.")
                 }
                 Section {
                     Toggle("Demo mode", isOn: $settings.demoMode)

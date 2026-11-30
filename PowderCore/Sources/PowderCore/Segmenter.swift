@@ -200,6 +200,12 @@ struct Segmenter: Sendable {
     /// Builds segments on boundaries another app already decided, e.g. the runs and lift rides in a Slopes file,
     /// so the imported day matches that app's logbook. Time between them becomes idle.
     func segments(for pts: [TrackPoint], boundaries: [(kind: SegmentKind, start: TimeInterval, end: TimeInterval)], map: ResortMap? = nil) -> [Segment] {
+        segments(for: pts, actions: boundaries.map { SlopesFile.Action(kind: $0.kind, start: $0.start, end: $0.end) }, map: map)
+    }
+
+    /// The same, for runs and lift rides that also carry the other app's own figures. Those replace what would be
+    /// measured from the track here, so the day reads as it does in that app.
+    func segments(for pts: [TrackPoint], actions boundaries: [SlopesFile.Action], map: ResortMap? = nil) -> [Segment] {
         let n = pts.count
         guard n > 2 else { return [] }
         let times = pts.map(\.t)
@@ -212,17 +218,26 @@ struct Segmenter: Sendable {
             return lo
         }
         var spans: [Span] = []
+        var recorded: [Int: SlopesFile.Action] = [:]
         var next = 0
         for b in boundaries.filter({ $0.kind != .idle }).sorted(by: { $0.start < $1.start }) {
             let start = max(next, lowerBound(b.start)), end = min(n - 1, lowerBound(b.end + 0.001) - 1)
             // An action with fewer than two fixes inside it has nothing to measure.
             guard end > start else { continue }
             if start > next { spans.append(Span(kind: .idle, start: next, end: start - 1)) }
+            if !b.recorded.isEmpty { recorded[spans.count] = b }
             spans.append(Span(kind: b.kind, start: start, end: end))
             next = end + 1
         }
         if next < n { spans.append(Span(kind: .idle, start: next, end: n - 1)) }
-        return build(spans, pts: pts, alt: alt, speed: speed, map: map)
+        var out = build(spans, pts: pts, alt: alt, speed: speed, map: map)
+        for (i, b) in recorded where i < out.count {
+            b.recorded.apply(to: &out[i].stats, kind: out[i].kind)
+            // The first fix inside a run or lift ride can come well after it began, so the clock times are the file's too.
+            out[i].startTime = b.start
+            out[i].endTime = b.end
+        }
+        return out
     }
 
     static func stats(pts: [TrackPoint], alt: [Double], speed: [Double], range: ClosedRange<Int>, kind: SegmentKind) -> SegmentStats {
@@ -272,7 +287,8 @@ struct Segmenter: Sendable {
         Energy.estimate(runTime: runTime, liftTime: liftTime, idleTime: idleTime, weightKg: weightKg)
     }
 
-    static func dayStats(pts: [TrackPoint], segments: [Segment], weightKg: Double = 75) -> DayStats {
+    /// `recorded` carries day figures from another app's file; they replace the ones measured from the track.
+    static func dayStats(pts: [TrackPoint], segments: [Segment], weightKg: Double = 75, recorded: RecordedTotals? = nil) -> DayStats {
         var d = DayStats()
         guard let first = pts.first, let last = pts.last else { return d }
         d.totalTime = last.t - first.t
@@ -301,6 +317,12 @@ struct Segmenter: Sendable {
         d.avgSpeed = movingRun > 0 ? speedTime / movingRun : 0
         d.maxAlt = pts.map(\.alt).max() ?? 0
         d.minAlt = pts.map(\.alt).min() ?? 0
+        if let peak = recorded?.peakAltitude { d.maxAlt = peak }
+        if let duration = recorded?.duration, duration > 0 {
+            // The other app's recording time leaves out stretches when it was stopped, so resting time follows from it.
+            d.totalTime = duration
+            d.idleTime = max(0, duration - d.runTime - d.liftTime)
+        }
         for p in pts { if let h = p.hr { hrSum += h; hrN += 1; d.maxHR = max(d.maxHR ?? 0, h) } }
         if hrN > 0 { d.avgHR = hrSum / hrN }
         d.calories = calories(runTime: d.runTime, liftTime: d.liftTime, idleTime: d.idleTime, weightKg: weightKg)
